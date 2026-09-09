@@ -1,5 +1,22 @@
 // 버전 확인 로그
-console.log('Attendance Form Version: 2024-11-12-v2');
+console.log('Attendance Form Version: 2026-09-09-v1');
+
+// 당직휴식은 신고 화면에서만 평일/금요일로 나눈다.
+// 8-5제라 금요일 당직의 휴식 상한은 1시간이고 평일 당직은 2시간이다. 상한이
+// 다르니 고르는 단계에서 갈라야 잘못된 신고를 막을 수 있다.
+// 다만 메일 제목과 누계 집계는 종전과 같아야 하므로(근태 Agent가 제목의 근태
+// 종류를 그대로 읽고, attendance-stats 는 '당직휴식'을 누계에서 제외한다),
+// 검증이 끝나면 값을 다시 '당직휴식' 하나로 되돌려 저장·발송한다.
+const NIGHT_DUTY_REST = '당직휴식';
+const NIGHT_DUTY_REST_WEEKDAY = '평일 당직휴식';
+const NIGHT_DUTY_REST_FRIDAY = '금요일 당직휴식';
+const NIGHT_DUTY_REST_MAX_MINUTES = { [NIGHT_DUTY_REST_WEEKDAY]: 120, [NIGHT_DUTY_REST_FRIDAY]: 60 };
+
+function isNightDutyRest(type) {
+    return type === NIGHT_DUTY_REST
+        || type === NIGHT_DUTY_REST_WEEKDAY
+        || type === NIGHT_DUTY_REST_FRIDAY;
+}
 
 // 한국 공휴일 (2025-2030년)
 const holidays2025 = [
@@ -181,7 +198,7 @@ document.getElementById('attendanceType').addEventListener('change', function() 
     } else if (attendanceType === '조기퇴근') {
         // 조기퇴근 선택 시 종료시간의 분을 00분으로 설정
         endMinuteSelect.value = '00';
-    } else if (attendanceType === '당직휴식') {
+    } else if (isNightDutyRest(attendanceType)) {
         // 당직휴식 선택 시 시작시간과 종료시간의 분을 00분으로 설정
         startMinuteSelect.value = '00';
         endMinuteSelect.value = '00';
@@ -257,10 +274,13 @@ document.getElementById('attendanceForm').addEventListener('submit', async funct
                 alert('120분 미만으로만 사용이 가능합니다.');
                 return;
             }
-        } else if (attendanceType === '당직휴식') {
-            // 당직휴식은 120분 이하
-            if (diffMinutes > 120) {
-                alert('120분 이하로만 사용이 가능합니다.');
+        } else if (isNightDutyRest(attendanceType)) {
+            // 당직휴식 상한: 평일 120분, 금요일 60분 (8-5제)
+            const limit = NIGHT_DUTY_REST_MAX_MINUTES[attendanceType] || 120;
+            if (diffMinutes > limit) {
+                alert(attendanceType === NIGHT_DUTY_REST_FRIDAY
+                    ? '8-5제 기준 금요일 당직으로 인한 휴식은 최대 1시간 이내로 신고가 가능합니다'
+                    : `${limit}분 이하로만 사용이 가능합니다.`);
                 return;
             }
         }
@@ -269,6 +289,12 @@ document.getElementById('attendanceForm').addEventListener('submit', async funct
         // 분 단위로만 표시
         timeDuration = `(${diffMinutes}분)`;
         durationText = `${diffMinutes}분`;
+    }
+
+    // 신고 화면에서만 나눈 것이므로 여기서 되돌린다. 아래 제목·본문·Firestore
+    // 저장이 모두 이 값을 쓰므로, 한 곳에서 되돌리면 집계까지 종전과 같아진다.
+    if (isNightDutyRest(attendanceData.attendanceType)) {
+        attendanceData.attendanceType = NIGHT_DUTY_REST;
     }
 
     const timeDisplay = attendanceData.endTime
