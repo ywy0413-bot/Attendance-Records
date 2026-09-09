@@ -105,6 +105,35 @@ const holidays2025 = [
     '2030-12-25'  // 성탄절
 ];
 
+// 근무일 판정: 주말도 공휴일도 아닌 날
+function isWorkdayStr(dateStr) {
+    if (!dateStr) return false;
+    const d = new Date(`${dateStr}T00:00:00`);
+    if (Number.isNaN(d.getTime())) return false;
+    const dow = d.getDay();                 // 0=일 … 6=토
+    if (dow === 0 || dow === 6) return false;
+    return !holidays2025.includes(dateStr);
+}
+
+// 금요일 당직휴식을 쓸 수 있는 날: 금요일 당일, 또는 그 다음 근무일.
+//
+// "다음 근무일"을 요일로 못 박지 않고 **직전 근무일이 금요일인 날**로 판정한다.
+// 그러면 월요일이 공휴일이면 화요일이, 화요일까지 공휴일이면 수요일이 자동으로
+// 걸린다. 연휴 길이를 따로 계산할 필요가 없다.
+function isFridayDutyRestUsableDate(dateStr) {
+    if (!isWorkdayStr(dateStr)) return false;
+    const d = new Date(`${dateStr}T00:00:00`);
+    if (d.getDay() === 5) return true;      // 금요일 당일
+
+    const cursor = new Date(d);
+    for (let i = 0; i < 14; i++) {          // 연휴가 길어도 2주면 충분하다
+        cursor.setDate(cursor.getDate() - 1);
+        const s = cursor.toLocaleDateString('sv-SE');
+        if (isWorkdayStr(s)) return cursor.getDay() === 5;
+    }
+    return false;
+}
+
 // 시간/분 옵션 생성 (시작: 08~17, 종료: 08~18)
 function generateTimeOptions() {
     const startHourSelect = document.getElementById('startHour');
@@ -289,6 +318,13 @@ document.getElementById('attendanceForm').addEventListener('submit', async funct
         // 분 단위로만 표시
         timeDuration = `(${diffMinutes}분)`;
         durationText = `${diffMinutes}분`;
+    }
+
+    // 금요일 당직으로 생긴 휴식은 금요일 당일 또는 그 다음 근무일에만 쓸 수 있다.
+    if (attendanceData.attendanceType === NIGHT_DUTY_REST_FRIDAY
+        && !isFridayDutyRestUsableDate(attendanceData.date)) {
+        alert('금요일 당직으로 인한 휴식은 금요일 당일 또는 그 다음 근무일에만 신고가 가능합니다');
+        return;
     }
 
     // 신고 화면에서만 나눈 것이므로 여기서 되돌린다. 아래 제목·본문·Firestore
