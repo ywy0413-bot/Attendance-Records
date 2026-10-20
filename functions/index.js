@@ -48,6 +48,22 @@ async function resolveReporterName(reporter, reporterEnglishName, reporterName) 
     return { reporterEnglishName, reporterName };
 }
 
+// 휴가 종류별 고정 휴가일수 (전일휴가/경조휴가는 일수가 가변이라 제외)
+// 메일 제목은 leaveType과 leaveDays를 그대로 조합하므로, 둘이 어긋나면 제목이 틀린 채 발송된다.
+// 클라이언트 검증을 우회했거나 과거의 잘못된 기록을 재발송하는 경우까지 여기서 막는다.
+const FIXED_LEAVE_DAYS = {
+    '반차휴가': 0.5,
+    '반반차휴가': 0.25,
+    '반차휴가 + 반반차 휴가': 0.75
+};
+
+// 종류 문자열의 공백 차이('반반차휴가' vs '반반차 휴가')로 검증이 빗나가지 않도록 정규화해서 찾는다.
+function getExpectedLeaveDays(leaveType) {
+    const key = String(leaveType || '').replace(/\s+/g, '');
+    const match = Object.keys(FIXED_LEAVE_DAYS).find(t => t.replace(/\s+/g, '') === key);
+    return match ? FIXED_LEAVE_DAYS[match] : null;
+}
+
 // 휴가 신고 이메일 발송
 exports.sendLeaveEmail = functions
     .region('asia-northeast3')
@@ -73,6 +89,15 @@ exports.sendLeaveEmail = functions
                     leaveType, leaveDays, startDate, endDate,
                     startTime, endTime, reason, isResend
                 } = req.body;
+
+                // 휴가 종류와 휴가일수가 어긋나면 제목이 잘못 나가므로 발송 자체를 막는다.
+                const expectedLeaveDays = getExpectedLeaveDays(leaveType);
+                if (expectedLeaveDays !== null && parseFloat(leaveDays) !== expectedLeaveDays) {
+                    const mismatchMessage = `휴가 종류(${leaveType})와 휴가일수(${leaveDays}일)가 일치하지 않습니다. `
+                        + `${leaveType}는 ${expectedLeaveDays}일이어야 합니다.`;
+                    console.warn('✗ 휴가종류/휴가일수 불일치로 발송 차단:', mismatchMessage);
+                    return res.status(400).json({ success: false, message: mismatchMessage });
+                }
 
                 const resolved = await resolveReporterName(reporter, reporterEnglishName, reporterName);
                 const finalEnglishName = resolved.reporterEnglishName;
@@ -178,8 +203,20 @@ exports.sendAttendanceEmail = functions
                 const {
                     reporter, reporterName, reporterEnglishName,
                     attendanceType, date, startTime, endTime,
-                    reason, isResend
+                    reason, isResend, nightDutyKind
                 } = req.body;
+
+                // 당직휴식의 월~목/금요일 구분은 본문 유형 줄에만 덧붙인다. 제목과
+                // attendanceType 은 '당직휴식' 그대로라 누계 제외 판정은 바뀌지 않는다.
+                // 요청 값을 HTML 에 넣으므로 정해진 값만 받는다.
+                // '평일 당직'은 '월-목 당직'으로 바꾸기 전 표기다(2026-10-21). 금요일도
+                // 평일이라 어느 쪽인지 헷갈려 바꿨다. 브라우저에 캐시된 옛 폼이 아직 옛
+                // 값을 보낼 수 있어, 라벨이 통째로 빠지지 않도록 함께 받는다.
+                const NIGHT_DUTY_KINDS = ['월-목 당직', '금요일 당직', '평일 당직'];
+                const typeDisplay = attendanceType === '당직휴식'
+                    && NIGHT_DUTY_KINDS.includes(nightDutyKind)
+                    ? `${attendanceType} (${nightDutyKind})`
+                    : attendanceType;
 
                 // 이메일 발송 불필요 기록 스킵
                 if (attendanceType === '휴가차감' || req.body.isDeduction || req.body.noEmailRequired || req.body.isOutlookRecord) {
@@ -228,7 +265,7 @@ exports.sendAttendanceEmail = functions
             </div>
             <div class="info-row">
                 <span class="label">2. 근태공유:</span>
-                <span class="value">${attendanceType}</span>
+                <span class="value">${typeDisplay}</span>
             </div>
             <div class="info-row">
                 <span class="label">3. 일자:</span>
@@ -430,6 +467,12 @@ exports.cancelLeaveEmail = functions
                 const finalEnglishName = resolved.reporterEnglishName;
 
                 const dateDisplay = startDate === endDate ? startDate : `${startDate} ~ ${endDate}`;
+                // 취소 메일은 잘못된 신고를 되돌리는 수단이라 불일치해도 막지 않고 기록만 남긴다.
+                const expectedCancelDays = getExpectedLeaveDays(leaveType);
+                if (expectedCancelDays !== null && parseFloat(leaveDays) !== expectedCancelDays) {
+                    console.warn(`▲ 취소 대상의 휴가종류/휴가일수 불일치: ${leaveType} / ${leaveDays}일 (기대: ${expectedCancelDays}일)`);
+                }
+
                 const timeDisplay = (leaveType === '전일휴가' || !startTime) ? '-' : `${startTime} ~ ${endTime}`;
                 const emailTitle = leaveType === '경조휴가' ? '[경조취소]' : '[휴가취소]';
                 const emailSubject = `${emailTitle} ${finalEnglishName}(${startDate}, ${leaveType}, ${leaveDays}일)`;

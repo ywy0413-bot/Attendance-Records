@@ -22,9 +22,9 @@ const holidays2025 = [
     '2026-05-25', // 대체공휴일
     '2026-06-06', // 현충일
     '2026-08-15', // 광복절
-    '2026-09-24', '2026-09-25', '2026-09-26', // 추석 연휴
-    '2026-09-28', // 대체공휴일
+    '2026-09-24', '2026-09-25', '2026-09-26', // 추석 연휴 (토요일과만 겹쳐 대체공휴일 없음)
     '2026-10-03', // 개천절
+    '2026-10-05', // 대체공휴일(개천절이 토요일과 겹침)
     '2026-10-09', // 한글날
     '2026-12-25', // 성탄절
 
@@ -158,6 +158,21 @@ function generateTimeOptions() {
 // 페이지 로드 시 시간 옵션 생성
 generateTimeOptions();
 
+// 휴가 종류별 고정 휴가일수 (전일휴가/경조휴가는 일수가 가변이라 제외)
+// 휴가일수 자동 선택과 제출 검증이 이 표 하나만 보도록 해서, 둘이 따로 노는 일을 막는다.
+const FIXED_LEAVE_DAYS = {
+    '반차휴가': 0.5,
+    '반반차휴가': 0.25,
+    '반차휴가 + 반반차 휴가': 0.75
+};
+
+// 종류 문자열의 공백 차이('반반차휴가' vs '반반차 휴가')로 검증이 빗나가지 않도록 정규화해서 찾는다.
+function getExpectedLeaveDays(leaveType) {
+    const key = String(leaveType || '').replace(/\s+/g, '');
+    const match = Object.keys(FIXED_LEAVE_DAYS).find(t => t.replace(/\s+/g, '') === key);
+    return match ? FIXED_LEAVE_DAYS[match] : null;
+}
+
 // 휴가 종류별 시간 옵션
 const timeOptions = {
     '반차휴가': [
@@ -200,12 +215,9 @@ function updateTimeSelectOptions() {
     timeSelect.innerHTML = '<option value="">선택하세요</option>';
 
     // 휴가 종류에 따라 휴가일수 자동 선택
-    if (leaveType === '반차휴가') {
-        leaveDaysSelect.value = '0.5';
-    } else if (leaveType === '반반차휴가') {
-        leaveDaysSelect.value = '0.25';
-    } else if (leaveType === '반차휴가 + 반반차 휴가') {
-        leaveDaysSelect.value = '0.75';
+    const autoDays = getExpectedLeaveDays(leaveType);
+    if (autoDays !== null) {
+        leaveDaysSelect.value = String(autoDays);
     } else if (leaveType === '전일휴가') {
         leaveDaysSelect.value = '1';
     } else if (leaveType === '경조휴가') {
@@ -402,19 +414,19 @@ document.getElementById('leaveForm').addEventListener('submit', async function(e
 
     const leaveDaysNum = parseFloat(leaveData.leaveDays);
 
-    // 0. 휴가 종류와 휴가일수 매칭 검증
-    if (leaveData.leaveType === '반차휴가' && leaveDaysNum !== 0.5) {
-        alert('휴가종류와 휴가일수를 매칭시켜 주세요');
+    // 0. 휴가일수 자체가 유효한 값인지 확인 ('기타' 직접입력 대비)
+    if (!isFinite(leaveDaysNum) || leaveDaysNum <= 0) {
+        alert('휴가일수를 올바르게 입력해 주세요');
         return;
     }
 
-    if (leaveData.leaveType === '반반차 휴가' && leaveDaysNum !== 0.25) {
-        alert('휴가종류와 휴가일수를 매칭시켜 주세요');
-        return;
-    }
-
-    if (leaveData.leaveType === '반차휴가 + 반반차 휴가' && leaveDaysNum !== 0.75) {
-        alert('휴가종류와 휴가일수를 매칭시켜 주세요');
+    // 0-0. 휴가 종류와 휴가일수 매칭 검증
+    // FIXED_LEAVE_DAYS 표로만 판정하므로 휴가 종류가 늘어도 검증이 누락되지 않는다.
+    const expectedLeaveDays = getExpectedLeaveDays(leaveData.leaveType);
+    if (expectedLeaveDays !== null && leaveDaysNum !== expectedLeaveDays) {
+        alert('휴가종류와 휴가일수를 매칭시켜 주세요\n\n'
+            + leaveData.leaveType + '는 ' + expectedLeaveDays + '일이어야 합니다 '
+            + '(입력값: ' + leaveData.leaveDays + '일)');
         return;
     }
 

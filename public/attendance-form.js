@@ -1,5 +1,5 @@
 // 버전 확인 로그
-console.log('Attendance Form Version: 2026-09-09-v1');
+console.log('Attendance Form Version: 2026-10-21-v1');
 
 // 당직휴식은 신고 화면에서만 평일/금요일로 나눈다.
 // 8-5제라 금요일 당직의 휴식 상한은 1시간이고 평일 당직은 2시간이다. 상한이
@@ -42,9 +42,9 @@ const holidays2025 = [
     '2026-05-25', // 대체공휴일
     '2026-06-06', // 현충일
     '2026-08-15', // 광복절
-    '2026-09-24', '2026-09-25', '2026-09-26', // 추석 연휴
-    '2026-09-28', // 대체공휴일
+    '2026-09-24', '2026-09-25', '2026-09-26', // 추석 연휴 (토요일과만 겹쳐 대체공휴일 없음)
     '2026-10-03', // 개천절
+    '2026-10-05', // 대체공휴일(개천절이 토요일과 겹침)
     '2026-10-09', // 한글날
     '2026-12-25', // 성탄절
 
@@ -329,8 +329,23 @@ document.getElementById('attendanceForm').addEventListener('submit', async funct
 
     // 신고 화면에서만 나눈 것이므로 여기서 되돌린다. 아래 제목·본문·Firestore
     // 저장이 모두 이 값을 쓰므로, 한 곳에서 되돌리면 집계까지 종전과 같아진다.
+    // 평일/금요일 구분은 별도 필드(nightDutyKind)로 남겨 메일 본문에만 덧붙인다.
+    // 본문 유형 줄은 '당직휴식 (금요일 당직)' 이 되는데, 수집기들은 '당직휴식'을
+    // 부분일치로 찾으므로 누계 제외는 그대로 유지된다.
+    let typeDisplay = attendanceData.attendanceType;
     if (isNightDutyRest(attendanceData.attendanceType)) {
+        if (attendanceData.attendanceType === NIGHT_DUTY_REST_FRIDAY) {
+            attendanceData.nightDutyKind = '금요일 당직';
+        } else if (attendanceData.attendanceType === NIGHT_DUTY_REST_WEEKDAY) {
+            // 메일 본문에는 '월-목 당직'으로 적는다. 금요일도 평일이라 '평일 당직'은
+            // 어느 쪽인지 헷갈린다(2026-10-21). 신고 화면의 선택지와 저장값은
+            // 종전 그대로 두고, 읽는 사람이 보는 표기만 바꾼다.
+            attendanceData.nightDutyKind = '월-목 당직';
+        }
         attendanceData.attendanceType = NIGHT_DUTY_REST;
+        typeDisplay = attendanceData.nightDutyKind
+            ? `${NIGHT_DUTY_REST} (${attendanceData.nightDutyKind})`
+            : NIGHT_DUTY_REST;
     }
 
     const timeDisplay = attendanceData.endTime
@@ -354,7 +369,7 @@ document.getElementById('attendanceForm').addEventListener('submit', async funct
     const confirmMessage = `${emailSubject}
 
 1. 신고자: ${attendanceData.reporterEnglishName}
-2. 근태 내용: ${attendanceData.attendanceType}
+2. 근태 내용: ${typeDisplay}
 3. 일자: ${attendanceData.date}
 4. 시간: ${timeDisplay}
 5. 사유: ${attendanceData.reason}
