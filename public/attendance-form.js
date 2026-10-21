@@ -1,5 +1,5 @@
 // 버전 확인 로그
-console.log('Attendance Form Version: 2026-10-21-v1');
+console.log('Attendance Form Version: 2026-10-21-v2');
 
 // 당직휴식은 신고 화면에서만 평일/금요일로 나눈다.
 // 8-5제라 금요일 당직의 휴식 상한은 1시간이고 평일 당직은 2시간이다. 상한이
@@ -8,13 +8,25 @@ console.log('Attendance Form Version: 2026-10-21-v1');
 // 종류를 그대로 읽고, attendance-stats 는 '당직휴식'을 누계에서 제외한다),
 // 검증이 끝나면 값을 다시 '당직휴식' 하나로 되돌려 저장·발송한다.
 const NIGHT_DUTY_REST = '당직휴식';
-const NIGHT_DUTY_REST_WEEKDAY = '평일 당직휴식';
+const NIGHT_DUTY_REST_MON_THU = '월-목 당직휴식';
+// 선택지 이름을 '평일 당직휴식'에서 바꾸기 전 값(2026-10-21). 금요일도 평일이라
+// 어느 쪽인지 헷갈려 바꿨다. Hosting 캐시에 옛 HTML 이 남아 있으면 당분간 이 값이
+// 올라오므로, 검증과 상한 판정에서 함께 받아 신고가 막히지 않게 한다.
+const NIGHT_DUTY_REST_MON_THU_LEGACY = '평일 당직휴식';
 const NIGHT_DUTY_REST_FRIDAY = '금요일 당직휴식';
-const NIGHT_DUTY_REST_MAX_MINUTES = { [NIGHT_DUTY_REST_WEEKDAY]: 120, [NIGHT_DUTY_REST_FRIDAY]: 60 };
+const NIGHT_DUTY_REST_MAX_MINUTES = {
+    [NIGHT_DUTY_REST_MON_THU]: 120,
+    [NIGHT_DUTY_REST_MON_THU_LEGACY]: 120,
+    [NIGHT_DUTY_REST_FRIDAY]: 60,
+};
+
+function isMonThuDutyRest(type) {
+    return type === NIGHT_DUTY_REST_MON_THU || type === NIGHT_DUTY_REST_MON_THU_LEGACY;
+}
 
 function isNightDutyRest(type) {
     return type === NIGHT_DUTY_REST
-        || type === NIGHT_DUTY_REST_WEEKDAY
+        || isMonThuDutyRest(type)
         || type === NIGHT_DUTY_REST_FRIDAY;
 }
 
@@ -336,10 +348,10 @@ document.getElementById('attendanceForm').addEventListener('submit', async funct
     if (isNightDutyRest(attendanceData.attendanceType)) {
         if (attendanceData.attendanceType === NIGHT_DUTY_REST_FRIDAY) {
             attendanceData.nightDutyKind = '금요일 당직';
-        } else if (attendanceData.attendanceType === NIGHT_DUTY_REST_WEEKDAY) {
-            // 메일 본문에는 '월-목 당직'으로 적는다. 금요일도 평일이라 '평일 당직'은
-            // 어느 쪽인지 헷갈린다(2026-10-21). 신고 화면의 선택지와 저장값은
-            // 종전 그대로 두고, 읽는 사람이 보는 표기만 바꾼다.
+        } else if (isMonThuDutyRest(attendanceData.attendanceType)) {
+            // 금요일도 평일이라 '평일 당직'으로는 어느 쪽인지 알 수 없다(2026-10-21).
+            // 선택지와 메일 본문 모두 '월-목'으로 부른다. 저장값은 '당직휴식' 하나라
+            // 과거 기록과 누계 집계는 그대로다.
             attendanceData.nightDutyKind = '월-목 당직';
         }
         attendanceData.attendanceType = NIGHT_DUTY_REST;
