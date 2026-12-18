@@ -27,6 +27,33 @@ function getConfig() {
     };
 }
 
+// 관리자가 '이미 지난 신고'를 재발송할 때는 전사로 다시 뿌리지 않는다.
+// 수신자는 신고자 본인(본인 확인용), 참조는 아래 두 사람이다.
+//
+// 참조에 반드시 근태 통계 수집 메일함이 들어가야 한다. 통계는
+// wyyu@envision.co.kr 의 '근태 자동화' 폴더를 읽어 만들어지는데, 재발송은
+// 애초에 원래 발송이 실패했을 때 쓰는 기능이라 그 신고가 수집되는 유일한
+// 기회다. 여기서 빠지면 근태 누계·차감·보고서에서 통째로 사라진다.
+// 발신 주소(gwp)는 자기 메일을 받지 않으므로 참조로 쓸 수 없다.
+const PAST_RESEND_CC = (process.env.PAST_RESEND_CC
+    || 'wyyu@envision.co.kr,brkwon@envision.co.kr')
+    .split(',').map((addr) => addr.trim()).filter(Boolean);
+
+function todayKST() {
+    return new Date(Date.now() + 9 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+// lastDate: 신고의 마지막 날(YYYY-MM-DD). 휴가가 여러 날이면 종료일을 쓴다.
+// 아직 안 끝난 휴가는 전사가 알아야 하므로 어제 이전인 건만 바꾼다.
+function resolveRecipients({ isResend, reporter, lastDate, toEmail }) {
+    const isPast = Boolean(lastDate) && lastDate < todayKST();
+    if (!isResend || !isPast || !reporter || !reporter.includes('@')) {
+        return { to: toEmail };
+    }
+    const cc = PAST_RESEND_CC.filter((addr) => addr !== reporter);
+    return cc.length ? { to: reporter, cc } : { to: reporter };
+}
+
 async function resolveReporterName(reporter, reporterEnglishName, reporterName) {
     if (!reporter) return { reporterEnglishName, reporterName };
     const isEmail = (val) => val && val.includes('@');
@@ -161,7 +188,12 @@ exports.sendLeaveEmail = functions
 </html>`;
 
                 await sgMail.send({
-                    to: toEmail,
+                    ...resolveRecipients({
+                        isResend,
+                        reporter,
+                        lastDate: endDate || startDate,
+                        toEmail,
+                    }),
                     from: { email: fromEmail, name: finalEnglishName },
                     subject: emailSubject,
                     html: emailBody
@@ -290,7 +322,7 @@ exports.sendAttendanceEmail = functions
 </html>`;
 
                 await sgMail.send({
-                    to: toEmail,
+                    ...resolveRecipients({ isResend, reporter, lastDate: date, toEmail }),
                     from: { email: fromEmail, name: finalEnglishName },
                     subject: emailSubject,
                     html: emailBody
